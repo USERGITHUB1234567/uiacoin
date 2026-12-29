@@ -1,0 +1,61 @@
+name: Build macOS DMG
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  build-mac:
+    runs-on: macos-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install dependencies (CMake & Boost)
+        run: |
+          brew install cmake boost
+
+      - name: Build bitcoind & bitcoin-cli (arm64)
+        run: |
+          cmake -B build \
+            -DBUILD_GUI=OFF \
+            -DENABLE_IPC=OFF \
+            -DBUILD_TESTS=OFF \
+            -DBUILD_BENCH=OFF \
+            -DCMAKE_CXX_FLAGS_RELWITHDEBINFO="-O2 -g0"
+          cmake --build build -j4
+
+      - name: Build UiaCoin.app with PyInstaller
+        run: |
+          python3 -m venv .venv
+          source .venv/bin/activate
+          pip install --upgrade pip pyinstaller pywebview pillow
+          
+          # Tao icon mac dinh neu chua co
+          python3 -c "from PIL import Image, ImageDraw; img=Image.new('RGBA',(256,256),(0,0,0,0)); d=ImageDraw.Draw(img); d.ellipse((8,8,248,248),fill=(245,176,65,255),outline=(211,84,0,255),width=12); img.save('uiacoin.ico')"
+          
+          pyinstaller --noconfirm --windowed --name UiaCoin \
+            --add-binary "build/bin/bitcoind:." \
+            --add-binary "build/bin/bitcoin-cli:." \
+            uia_app_v2.py
+
+      - name: Create DMG package
+        run: |
+          codesign --force --deep --sign - dist/UiaCoin.app
+          rm -rf dmg_root UiaCoin-1.0.3-arm64.dmg
+          mkdir -p dmg_root
+          cp -R dist/UiaCoin.app dmg_root/
+          ln -s /Applications dmg_root/Applications
+          hdiutil create -volname "UiaCoin" -srcfolder dmg_root -ov -format UDZO UiaCoin-1.0.3-arm64.dmg
+
+      - name: Upload DMG artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: UiaCoin-macOS-arm64
+          path: UiaCoin-1.0.3-arm64.dmg
